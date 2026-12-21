@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.*
+.npmrc
+tasks.json
+orchestrator.json
+links.json
+wait-*.json
+*.jsonl

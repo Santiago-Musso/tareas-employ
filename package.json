@@ -1,0 +1,12 @@
+{
+  "name": "employ-task-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@opencode/client": "2.5.0",
+    "markdown-it": "^15.1.0"
+  }
+}

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf9f6">
+  <title>Tareas Employ</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/markdown.js" defer></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar" aria-label="Tareas Employ">
+    <div class="brand"><img src="/icon.svg" alt="">Employ</div>
+    <nav aria-label="Vistas">
+      <button class="nav-button" id="open-chat" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18 3 21V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4zM8 9h8m-8 4h5"/></svg>Orquestador</button>
+      <button class="nav-button" id="open-board" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M15 4v16M3 10h6m6 4h6"/></svg>Tablero</button>
+      <button class="nav-button" id="open-usage" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M8 16v-5m5 5V5m5 11V8"/></svg>Usage</button>
+      <button class="nav-button" id="open-support" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="m5.6 5.6 3.6 3.6m5.6 5.6 3.6 3.6m-12.8 0 3.6-3.6m5.6-5.6 3.6-3.6"/></svg>Soporte</button>
+      <button class="nav-button" id="open-history" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>Historial</button>
+    </nav>
+    <div class="sidebar-title"><h2>Tareas abiertas</h2><span id="task-count">0</span></div>
+    <div id="tasks" class="task-list"></div>
+    <footer>
+      <button id="settings-button" aria-haspopup="dialog" aria-controls="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h9m4 0h5"/><circle cx="10" cy="7" r="2.5"/><circle cx="14" cy="17" r="2.5"/></svg>Configuración</button>
+      <p id="connection" role="status">Conectando…</p>
+    </footer>
+  </aside>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <form method="dialog"><h2 id="settings-title">Configuración</h2><button aria-label="Cerrar configuración">×</button></form>
+    <div class="preferences">
+      <label for="theme">Tema</label>
+      <select id="theme"><option value="system">Sistema</option><option value="light">Claro</option><option value="dark">Oscuro</option></select>
+      <label for="font">Lectura</label><select id="font"><option value="system">Sistema</option><option value="human">Humanista</option><option value="book">Libro</option></select>
+      <label for="size">Tamaño</label><select id="size"><option>14</option><option>15</option><option selected>16</option><option>17</option><option>18</option><option>20</option></select>
+    </div>
+  </dialog>
+  <dialog id="resolution">
+    <form id="case-note">
+      <h2>Guardar resolución · <span id="case-id"></span></h2>
+      <p class="quiet">Solo información técnica confirmada. Sin datos de clientes, IDs de producción, URLs ni logs.</p>
+      <label>Síntoma y palabras clave<input name="symptom" required maxlength="220"></label>
+      <label>Causa confirmada<textarea name="cause" required rows="3" maxlength="1200"></textarea></label>
+      <label>Solución y verificación<textarea name="solution" required rows="4" maxlength="1200"></textarea></label>
+      <p class="error" id="case-error" role="alert"></p>
+      <button type="button" id="cancel-case">Cancelar</button><button class="primary">Guardar resolución</button>
+    </form>
+  </dialog>
+  <div id="left-grip" class="grip" role="separator" aria-label="Ancho de tareas" aria-orientation="vertical" tabindex="0"></div>
+  <main>
+    <header class="page-header">
+      <button id="toggle" aria-label="Mostrar u ocultar barra lateral" aria-expanded="true" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
+      <div class="title"><p id="eyebrow"></p>
+      <h1 id="heading" tabindex="-1">Orquestador</h1>
+      </div><p id="subtitle"></p>
+      <div id="actions" class="actions"></div>
+      <div id="usage" hidden><span id="tokens"></span><span id="cost"></span></div>
+      <button id="tools" type="button" aria-controls="panel" title="Código y navegador"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg>Panel</button>
+    </header>
+    <p id="error" class="notice error" role="alert" hidden></p>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <div id="scroll"><div class="column">
+    <section id="attention" aria-label="Necesita tu atención" hidden></section>
+    <section id="content" aria-label="Contenido"></section>
+    </div></div>
+    <div id="activity" role="status" hidden><span id="activity-text"></span><time id="elapsed"></time></div>
+    <form id="composer" hidden>
+      <div id="attachments"></div>
+      <textarea id="prompt" rows="3" maxlength="12000" aria-describedby="keys" placeholder="Escribile al orquestador…"></textarea>
+      <div class="compose-row">
+        <input type="file" hidden multiple accept="image/png,image/jpeg,image/webp,image/gif" id="images">
+        <button id="attach" type="button" aria-label="Adjuntar imágenes" title="Adjuntar imágenes · Hasta 20 MiB en total">+</button>
+        <label id="compose-label" for="prompt">Orquestador</label>
+        <select id="destination" aria-label="Enviar mensaje a" hidden><option value="direct">Directo</option><option value="relay">Vía orquestador</option></select>
+        <select id="model" aria-label="Modelo de la sesión" hidden></select>
+        <select id="effort" aria-label="Nivel de esfuerzo" title="Nivel de esfuerzo" hidden></select>
+        <small id="keys">Enter para enviar · ⌘ + Enter para poner en cola · Shift + Enter para otra línea</small>
+        <button id="send" class="primary" type="submit" aria-label="Enviar" title="Enviar (Enter) · Poner en cola (⌘ + Enter)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+        <button id="queue" type="submit" hidden>Poner en cola</button>
+      </div>
+    </form>
+  </main>
+  <div id="right-grip" class="grip" role="separator" aria-label="Ancho del panel" aria-orientation="vertical" tabindex="0" hidden></div>
+  <aside id="panel" aria-label="Herramientas de la conversación" hidden>
+    <nav><button id="code-tab">Código</button><button id="web-tab">Navegador</button><button id="dismiss" aria-label="Cerrar panel">×</button></nav>
+    <section id="code-pane">
+      <div class="bar"><select id="files" aria-label="Archivo o cambio"></select><button id="recheck" title="Actualizar cambios" aria-label="Actualizar cambios">↻</button></div>
+      <div class="bar"><button id="choose">Abrir archivo…</button><input type="file" hidden id="local-file"><button id="copy">Copiar</button></div>
+      <small id="source"></small><pre id="code-view" tabindex="0"></pre>
+    </section>
+    <section id="web-pane" hidden>
+      <form id="address" class="bar"><input id="url" type="text" inputmode="url" placeholder="URL local o https://…" aria-label="Dirección" required><button>Ir</button><button type="button" id="external" title="Abrir en otra pestaña" aria-label="Abrir en otra pestaña">↗</button></form>
+      <label class="follow"><input id="follow" type="checkbox">Seguir nuevas páginas del agente</label>
+      <div id="destinations"></div><p id="web-status" role="status"></p>
+      <iframe id="preview" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" title="Vista previa independiente" hidden></iframe>
+    </section>
+  </aside>
+</body>
+</html>
