@@ -7,6 +7,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { streamResources } from './resources.mjs';
+import { catalog, compactSession, promptSkills, RequestError } from './commands.mjs';
+import { pluginKit } from './plugin-kit.mjs';
 import { connect, eventTypes, hasDispatch, pages, pending, sessionIdPattern, visibleMessages, imageTypes } from './opencode.mjs';
 
 const port = Number(process.env.PORT ?? 4177);
@@ -23,6 +25,7 @@ const slotCommand = process.env.TASK_COMMAND;
 const usageProvider = process.env.USAGE_PROVIDER;
 const supportSlot = 'slot-0';
 const exec = promisify(execFile);
+const plugins = pluginKit(process.env.PLUGIN_KIT_BIN, process.env.PLUGIN_KIT_WRITES === '1');
 const taskIdPattern = /^T-\d+$/;
 const slotPattern = /^slot-\d+$/;
 const clients = new Set();
@@ -36,17 +39,12 @@ const assets = new Map(Object.entries({
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/markdown.js': ['../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js', 'text/javascript; charset=utf-8'],
   '/panel.js': ['panel.js', 'text/javascript; charset=utf-8'],
+  '/commands.js': ['commands.js', 'text/javascript; charset=utf-8'],
+  '/plugin-kit.js': ['plugin-kit.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
 }));
-
-class RequestError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
 
 async function jsonFile(path, fallback) {
   try {
@@ -254,7 +252,7 @@ async function sessionView(client, session, cursor) {
 async function answerRequest(client, sessionID, action, body) {
   const requests = await pending(client, sessionID);
   if (action === 'permission' && ['once', 'reject'].includes(body.decision)) {
-    if (!requests.permissions.some(request => request.id === body.id)) {
+    if (!requests.permissions.some(request => request.id === body.id && (!request.composer || body.decision === 'reject'))) {
       throw new RequestError(409, 'La aprobación ya no está pendiente.');
     }
     await client.permission.reply({ sessionID, requestID: body.id, decision: body.decision });
@@ -331,7 +329,8 @@ function promptInput(body) {
 }
 
 async function input(request) {
-  if (request.headers.origin !== origin || !request.headers['content-type']?.startsWith('application/json')) {
+  if (request.headers.origin !== origin || !/^application\/json(?:;|$)/i.test(request.headers['content-type'] ?? '') ||
+      (request.headers['sec-fetch-site'] && request.headers['sec-fetch-site'] !== 'same-origin')) {
     throw new RequestError(403, 'Usá la interfaz local para hacer cambios.');
   }
   request.setEncoding('utf8');
@@ -462,13 +461,48 @@ async function api(request, url) {
   }
 
   const body = isRead ? {} : await input(request);
+  if (!isRead && pathname.endsWith('/prompt') && typeof body.text === 'string' && body.text.trimStart().startsWith('/')) {
+    throw new RequestError(400,'Usá el menú de comandos. No se envió el mensaje.');
+  }
+  if (!isRead && pathname === '/api/plugins/inventory') {
+    if (Object.keys(body).length) throw new RequestError(400,'La consulta no recibe argumentos.');
+    return plugins.inventory();
+  }
   const waitRoute = /^\/api\/tasks\/(T-\d+)\/waiting$/.exec(pathname);
   if (!isRead && waitRoute) return setWaiting(waitRoute[1],body.reason);
   if (isRead && pathname === '/api/board') return board();
   if (isRead && pathname === '/api/gateway') return gatewayUsage(searchParams.get('period'));
   if (isRead && pathname === '/api/support-model') return supportModel();
   if (pathname === '/api/cases') return caseNotes(isRead ? null : body);
+  const taskView = isRead && !cursor && /^\/api\/tasks\/(T-\d+)$/.exec(pathname);
+  if (taskView) {
+    const task = await findTask(taskView[1]);
+    const card = await lastCard(task);
+    try {
+      const client = await uiClient();
+      const {session,candidates} = await taskSession(client,task,searchParams.has('retry'));
+      if (!session) return {candidates,card,brief:task.prompt,runtime:candidates?.length ? undefined : task.runtime};
+      return {...await sessionView(client,session),card,brief:task.prompt,canClose:canClose(task) && !session.time.archived};
+    } catch {
+      return {offline:true,card,brief:task.prompt};
+    }
+  }
   const client = await uiClient();
+  const tools = /^\/api\/(chat|tasks)\/(ses_[\w-]+|T-\d+)\/(catalog|compact|plugins\/(?:prepare|confirm|approve))$/.exec(pathname);
+  if (tools && !isRead) {
+    const [,kind,id,action] = tools;
+    const resolveSession = async () => {
+      if (kind === 'chat') return orchestratorSession(client,id);
+      const task = await findTask(id);
+      const links = await jsonFile(linksFile,{});
+      if (!sessionIdPattern.test(body.sessionID) || links[id] !== body.sessionID || task.standing || task.status === 'done' ||
+          closing.has(id) || body.sessionID === pinned?.sessionID) throw new RequestError(409,'La tarea no tiene una sesión abierta verificada.');
+      return client.session.get({sessionID:body.sessionID});
+    };
+    if (action === 'catalog') return catalog(client,await resolveSession(),body);
+    if (action === 'compact') return compactSession(client,await resolveSession(),body);
+    return plugins.change(client,resolveSession,action.split('/')[1],body);
+  }
   const image = /^\/api\/(tasks|chat)\/(T-\d+|ses_[\w-]+)\/images\/(msg_[\w-]+)\/(\d+)$/.exec(pathname);
   if (isRead && image) {
     const [,kind,id,messageID,index] = image;
@@ -538,10 +572,12 @@ async function api(request, url) {
         const task = await findTask(body.taskID);
         if (task.status === 'done') throw new RequestError(409, 'La tarea ya se cerró.');
         const { session: linked } = await taskSession(client, task);
-        if (!linked || linked.time.archived) throw new RequestError(409, 'La tarea no tiene una sesión abierta verificada.');
+        if (!linked || linked.time.archived || (body.linkedID && body.linkedID !== linked.id)) throw new RequestError(409, 'La tarea no tiene una sesión abierta verificada.');
         text = `Seguimiento para ${task.id} (${task.slot}, sesión ${linked.id}). Usá el adaptador para enviar el seguimiento a esa sesión. Si el vínculo cambió, avisame antes de enviar.\n\n${text}`;
       }
-      await client.session.prompt({ sessionID, id: body.id, text, files, delivery });
+      const skills = await promptSkills(client,session,body);
+      if (skills.approval) return skills;
+      await client.session.prompt({ sessionID, id: body.id, text, files, delivery, ...skills });
       return { ok: true };
     }
     if (!isRead) return answerRequest(client, sessionID, action, body);
@@ -561,13 +597,9 @@ async function api(request, url) {
     await saveLink(id, candidate.id);
     return { ok: true };
   }
-  const { session, candidates } = await taskSession(client, task, searchParams.has('retry'));
-  if (isRead && !action) {
-    const card = cursor ? undefined : await lastCard(task);
-    if (!session) return { candidates, card, brief: task.prompt };
-    return { ...(await sessionView(client, session, cursor)), card, brief: task.prompt, canClose: canClose(task) && !session.time.archived };
-  }
+  const { session } = await taskSession(client, task);
   if (!session) throw new RequestError(409, 'La tarea no tiene una sesión vinculada.');
+  if (isRead && !action) return sessionView(client,session,cursor);
   const sessionID = session.id;
   if (isRead && action === 'changes') return sessionChanges(client, sessionID);
   if (!isRead && body.sessionID !== sessionID) throw new RequestError(409, 'El vínculo cambió. Volvé a abrir la tarea.');
@@ -577,7 +609,10 @@ async function api(request, url) {
     if (task.standing || closing.has(id) || session.parentID || sessionID === pinned?.sessionID) {
       throw new RequestError(409,'Esta tarea no admite mensajes directos.');
     }
-    await client.session.prompt({sessionID,...promptInput(body),metadata:{employDirect:id}});
+    const prompt = promptInput(body);
+    const skills = await promptSkills(client,session,body);
+    if (skills.approval) return skills;
+    await client.session.prompt({sessionID,...prompt,...skills,metadata:{employDirect:id}});
     return {ok:true};
   }
   if (!isRead && action === 'close') return closeTask(client, task, sessionID);
@@ -592,6 +627,7 @@ async function relayEvents() {
     stopEvents = () => controller.abort();
     try {
       const client = await connect();
+      broadcast('server.connected');
       for await (const event of client.event.subscribe({ types: eventTypes, signal: controller.signal })) {
         broadcast(event.type, event.data?.sessionID);
       }

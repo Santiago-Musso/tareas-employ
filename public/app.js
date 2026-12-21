@@ -1,4 +1,6 @@
 import { syncPanel, fitPanels, preview } from './panel.js';
+import { commandPicker } from './commands.js';
+import { pluginPanel } from './plugin-kit.js';
 const $ = id => document.getElementById(id);
 const statuses = { running: 'En curso', ready: 'Lista', blocked: 'Necesita respuesta', stopped: 'Detenida', done: 'Cerrada' };
 const supportSlotID = 'slot-0';
@@ -555,9 +557,11 @@ function showAttention(scope, data) {
     card.append(element('h3', 'Permiso pendiente'), element('p', request.message ?? request.action));
     if (request.resources.length) card.append(element('pre', request.resources.join('\n')));
     for (const [label, decision, style] of [['Permitir una vez', 'once', 'primary'], ['Rechazar', 'reject', 'secondary']]) {
+      if (request.composer && decision === 'once') continue;
       const control = button(label, () => act(control, () => api(`${scope}/permission`, {
         sessionID: data.id, id: request.id, decision,
       })), style);
+      if (request.composer) control.textContent = 'Rechazar todos los permisos pendientes de la sesión';
       card.append(control);
     }
     section.append(card);
@@ -864,7 +868,13 @@ function render() {
     $('content').append(element('p','Buscando la conversación…','quiet connection-placeholder'));
     return;
   }
-  if (task && !detail.id) linkTask(task, detail);
+  if (task && !detail.id) {
+    if (detail.offline) {
+      $('content').append(element('p','Conversación no disponible. Mostramos la información local mientras reconectamos.','notice'));
+    } else if (detail.runtime && detail.runtime !== 'opencode') {
+      $('content').append(element('p', 'Esta tarea usa otro agente. Continuá en su cliente o consultá al orquestador.', 'notice'));
+    } else linkTask(task, detail);
+  }
   if (task && (task.status === 'done' || task.slot === supportSlotID)) {
     $('actions').append(button('Guardar resolución',()=>{
       $('case-note').reset();
@@ -885,7 +895,9 @@ function render() {
     $('content').append(brief);
   }
   if (detail.card && (!detail.id || /(?:\*\*)?\b(?:You|Vos|Necesitás):/i.test(detail.card))) {
-    $('attention').append(linkedText(element('p', undefined, 'notice'), detail.card));
+    const card = reply(detail.card);
+    card.classList.add('notice');
+    $('attention').append(card);
   }
   if (!detail.id) {
     $('attention').hidden = !$('attention').childElementCount;
@@ -936,8 +948,8 @@ async function refresh() {
     const scope = requestedView === 'orquestador' && orchestratorID ? `chat/${orchestratorID}` : /^T-/.test(requestedView) ? `tasks/${requestedView}` : undefined;
     const data = scope ? await api(scope) : undefined;
     if (index !== requestNumber) return;
-    $('connection').textContent = 'OpenCode conectado';
-    $('connection').classList.add('online');
+    $('connection').textContent = data?.offline ? 'Solo registro local' : 'OpenCode conectado';
+    $('connection').classList.toggle('online',!data?.offline);
     feedback('error', $('error').textContent === 'OpenCode no está disponible. Abrí OpenCode Desktop.' ? '' : $('error').textContent);
     if (requestedView === 'historial' || requestedView === 'usage') return;
     if (requestedView === 'soporte') {
@@ -952,7 +964,7 @@ async function refresh() {
     showUsage(data);
     // Cost and context can change on every step. Keep the composer and open forms intact.
     const key = data && JSON.stringify({...data, cost: undefined, context: undefined});
-    if (data && detail?.id === data.id) {
+    if (detail?.id && detail.id === data?.id) {
       detail.cost = data.cost;
       detail.context = data.context;
     }
@@ -1002,6 +1014,7 @@ $('open-support').onclick = () => go('soporte');
 window.addEventListener('hashchange', navigate);
 function navigate() {
   if (view === currentView()) return;
+  picker.close();
   resourceStream?.close();
   view = currentView();
   detail = undefined;
@@ -1015,6 +1028,32 @@ function navigate() {
 
 const direct = () => !$('destination').hidden && $('destination').value === 'direct';
 const draftKey = () => /^T-/.test(view) ? `${detail?.id}:${view}` : `${orchestratorID}:${view}`;
+function recipient() {
+  if ($('composer').hidden) return;
+  const sessionID = direct() ? detail?.id : orchestratorID;
+  if (!sessionID) return;
+  const path = direct() ? `tasks/${view}` : `chat/${sessionID}`;
+  return {sessionID, path, key:`${path}:${draftKey()}:${sessionID}`, directActions:direct() || view==='orquestador',
+    label:direct() ? `Directo · ${view}` : view==='orquestador' ? 'Orquestador' : 'Orquestador (no el agente de la tarea)'};
+}
+const picker = commandPicker({api,recipient,button,element,feedback,submit:() => $('composer').requestSubmit($('send')),
+  attach(id,binding,key) {
+    const previous = drafts.get(draftKey());
+    const ids = new Set(previous?.binding === binding ? previous.skills : []);
+    ids.add(id);
+    if (ids.size > 12) return feedback('error','Podés elegir hasta 12 habilidades.');
+    saveDraft(draftFiles(),{skills:[...ids],binding,recipient:key});
+  },
+});
+const openPlugins = pluginPanel({api,recipient,element,button,refresh:picker.refresh});
+
+function localCommand(text, target) {
+  if (/^\/plugin-kit(?:\s+(?:status|self\s+version|plugin\s+list|marketplace\s+list))?$/.test(text)) return openPlugins;
+  if (text === '/skills') return () => picker.open('@');
+  if (text === '/help') return () => feedback('notice','/ abre comandos y @ adjunta habilidades al destinatario. Usá ↑ ↓ y Enter para elegir, Esc para cerrar. Las plantillas solo se ejecutan en OpenCode.');
+  if (target.directActions && text === '/diff') return () => $('code-tab').click();
+  if (target.directActions && text === '/models' && !model.hidden && !model.disabled) return () => model.focus();
+}
 function showActivity() {
   const bar = $('activity');
   if ($('composer').hidden) { bar.hidden = true; return; }
@@ -1050,10 +1089,13 @@ function updateDestination() {
   $('prompt').setAttribute('aria-label',$('prompt').placeholder);
 }
 $('destination').onchange = () => {
+  picker.close();
   localStorage.setItem(`route:${view}`,$('destination').value);
   updateDestination();
+  const hadSkills = drafts.get(draftKey())?.skills?.length;
+  saveDraft(draftFiles(),{});
   updateSend();
-  feedback('notice');
+  feedback('notice',hadSkills ? 'Cambió el destinatario. Elegí las habilidades de esa sesión.' : '');
   $('prompt').focus();
 };
 function draftFiles() { return drafts.get(draftKey())?.files ?? []; }
@@ -1073,8 +1115,9 @@ function showAttachments() {
     return thumb;
   }));
 }
-function saveDraft(files) {
-  drafts.set(draftKey(), { text:$('prompt').value, files, id:`msg_${crypto.randomUUID()}` });
+function saveDraft(files, selection = drafts.get(draftKey())) {
+  const {skills,binding,recipient} = selection ?? {};
+  drafts.set(draftKey(), { text:$('prompt').value, files, skills, binding, recipient, id:`msg_${crypto.randomUUID()}` });
   showAttachments();
   updateSend();
 }
@@ -1114,18 +1157,31 @@ window.addEventListener('drop',event => {
 });
 function updateSend() {
   showActivity();
+  picker.sync();
   const busy = sending.has(draftKey());
+  const draft = drafts.get(draftKey());
+  $('selected-skills').replaceChildren(...(draft?.skills ?? []).map(id => {
+    const chip = button(`@${id} ×`,() => {
+      const skills = draft.skills.filter(value => value !== id);
+      saveDraft(draftFiles(),skills.length ? {...draft,skills} : {});
+    },'secondary');
+    chip.disabled = busy;
+    chip.setAttribute('aria-label',`Quitar habilidad ${id}`);
+    return chip;
+  }));
+  $('commands').disabled = $('skills').disabled = busy || $('prompt').disabled;
   $('destination').disabled = busy;
   $('attach').disabled = $('prompt').disabled || busy;
   $('prompt').readOnly = busy;
   for (const b of $('attachments').querySelectorAll('button')) b.disabled = busy;
-  $('send').disabled = switching || $('prompt').disabled || busy || (!$('prompt').value.trim() && !draftFiles().length);
+  $('send').disabled = switching || $('prompt').disabled || busy || (!$('prompt').value.trim() && !draftFiles().length && !draft?.skills?.length);
 }
 $('prompt').addEventListener('input', () => {
-  drafts.set(draftKey(), { text: $('prompt').value, files:draftFiles(), id: `msg_${crypto.randomUUID()}` });
+  drafts.set(draftKey(), { ...drafts.get(draftKey()), text: $('prompt').value, files:draftFiles(), id: `msg_${crypto.randomUUID()}` });
   updateSend();
 });
 $('prompt').addEventListener('keydown', event => {
+  if (picker.keydown(event)) return;
   if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey || event.ctrlKey) return;
   event.preventDefault();
   if (!event.repeat && !$('send').disabled) $('composer').requestSubmit($(event.metaKey ? 'queue' : 'send'));
@@ -1134,7 +1190,26 @@ $('composer').addEventListener('submit', async event => {
   event.preventDefault();
   const key = draftKey();
   const draft = drafts.get(key);
-  if (switching || (!draft?.text.trim() && !draftFiles().length) || $('prompt').disabled || sending.has(key) || $('composer').hidden) return;
+  if (switching || (!draft?.text.trim() && !draftFiles().length && !draft?.skills?.length) || $('prompt').disabled || sending.has(key) || $('composer').hidden) return;
+  const route = recipient();
+  if (!route) return;
+  picker.close();
+  const text = draft.text.trim();
+  const compacting = text === '/compact' && route.directActions;
+  if (text.startsWith('/')) {
+    if (draft.files.length || draft.skills?.length) return feedback('error','Los comandos no admiten adjuntos. Conservamos tu borrador.');
+    if (!compacting) {
+      const run = localCommand(text,route);
+      if (!run) return feedback('error','Comando no disponible para este destino. Usá OpenCode Desktop/TUI o administrá plugins desde Plugins.');
+      drafts.delete(key);
+      $('prompt').value = '';
+      feedback('error');
+      feedback('notice');
+      updateSend();
+      return run();
+    }
+  }
+  if (draft.skills?.length && draft.recipient !== route.key) return feedback('error','Cambió el destinatario. Volvé a elegir las habilidades.');
   const isDirect = direct();
   const delivery = event.submitter === $('queue') ? 'queue' : 'steer';
   const target = isDirect ? detail?.id : orchestratorID;
@@ -1148,10 +1223,25 @@ $('composer').addEventListener('submit', async event => {
   $('prompt').focus();
   try {
     const support = view === 'soporte';
-    const files = await Promise.all(draft.files.map(inlineImage));
-    const path = isDirect ? `tasks/${taskID}/prompt` : `chat/${target}/prompt`;
-    await api(path, { id: draft.id, text: draft.text.trim(), taskID, support, files, sessionID:target, delivery });
-    receipts.set(key,{at:Date.now(),target:isDirect?taskID:'orquestador',delivery});
+    const linkedID = taskID && !isDirect ? detail?.id : undefined;
+    const base = {id:draft.id, sessionID:target, delivery};
+    if (compacting) {
+      const {binding} = await picker.load(route);
+      await api(`${route.path}/compact`,{...base,binding,delivery:'queue'});
+      if (key === draftKey()) feedback('notice',`Compactación en cola · ${route.label}`);
+    } else {
+      const files = await Promise.all(draft.files.map(inlineImage));
+      const message = text || (draft.skills ?? []).map(id => `@${id}`).join(' ');
+      const payload = {...base,text:message,taskID,linkedID,support,files,skills:draft.skills,binding:draft.binding};
+      const {approval} = await api(`${route.path}/prompt`,payload);
+      if (approval) {
+        if (route.key !== recipient()?.key || !confirm(`OpenCode pide permiso para adjuntar ${draft.skills.join(', ')} a ${route.label}. ¿Permitir una vez y enviar?`)) {
+          return feedback('notice','No se envió el mensaje. Podés volver a enviarlo o rechazar la solicitud en la sesión de destino.');
+        }
+        await api(`${route.path}/prompt`,{...payload,skillApproval:approval});
+      }
+      receipts.set(key,{at:Date.now(),target:isDirect?taskID:'orquestador',delivery});
+    }
     void refreshAttention();
     if (drafts.get(key) === draft) {
       drafts.delete(key);
@@ -1174,8 +1264,13 @@ $('content').addEventListener('click', event => {
   if (link && !link.querySelector('img') && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && preview(link.href)) event.preventDefault();
 });
 const events = new EventSource('/api/events');
+events.onopen = () => { picker.refresh(); refreshVisible(); };
 events.onmessage = ({ data }) => {
   const update = JSON.parse(data);
+  if (['server.connected','skill.updated','command.updated'].includes(update.type)) picker.refresh();
+  if (update.sessionID && update.sessionID === recipient()?.sessionID && update.type.startsWith('session.compaction.')) {
+    feedback('notice',update.type === 'session.compaction.ended' ? 'Compactación completada.' : 'No se pudo compactar la sesión.');
+  }
   if (/^(permission|form|session\.execution|session\.inbox)\./.test(update.type) || ['server.connected', 'tasks.changed','session.idle'].includes(update.type)) void refreshAttention();
   if (update.sessionID && update.sessionID !== detail?.id && update.sessionID !== orchestratorID) return;
   clearTimeout(refreshTimer);

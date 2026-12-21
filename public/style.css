@@ -155,6 +155,27 @@ details p,details code {display:block;margin-top:8px;white-space:pre-wrap}
 #session-options select {width:100%}
 #composer {background:var(--paper);border:1px solid var(--line);border-radius:19px;box-shadow:0 3px 14px #00000009;margin-bottom:20px;padding:14px 16px 12px}
 #composer:focus-within {border-color:var(--muted)}
+#composer {position:relative}
+.markdown.notice {white-space:normal}
+.compose-row {flex-wrap:wrap}
+.picker {font-weight:600;padding:5px 8px;background:var(--hover)}
+#selected-skills {display:flex;flex-wrap:wrap;gap:4px}
+#selected-skills button {font-size:12px;padding:4px 8px;color:var(--accent);margin-bottom:6px}
+#suggestions,#plugins {background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 45px #0002;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+#suggestions {position:absolute;inset:auto 0 calc(100% + 6px);max-height:min(42vh,350px);padding:8px;z-index:1;font-size:13px}
+#suggestions small,#suggestions button {display:block;width:100%}
+#suggestions>small {padding:5px 12px}
+#suggestions button[aria-current=true] {background:var(--hover);box-shadow:inset 3px 0 var(--accent)}
+#suggestions button:disabled {opacity:1;color:var(--muted)}
+#plugins {padding:22px;width:min(560px,92vw);max-height:85vh;font-size:14px}
+#plugins::backdrop {background:#0006}
+#plugins form,#plugins-results li {display:flex;align-items:center;justify-content:space-between;gap:10px}
+#plugins form button {font-size:22px;padding:0 8px}
+#plugins h2 {font-size:18px}
+#plugins-results ul {list-style:none;padding:0}
+#plugins-results li {border-bottom:1px solid var(--line);padding:7px 0}
+#plugins-results button {flex:none}
+#plugins-results .primary {margin:8px 8px 0 0}
 #prompt {display:block;width:100%;height:76px;padding:0;border:0;outline:none;font-size:16px;line-height:1.55}
 .compose-row {font-size:13px;margin-top:8px}
 #keys {margin-left:auto;font-size:12px}

@@ -20,6 +20,7 @@
       <button class="nav-button" id="open-usage" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M8 16v-5m5 5V5m5 11V8"/></svg>Usage</button>
       <button class="nav-button" id="open-support" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="m5.6 5.6 3.6 3.6m5.6 5.6 3.6 3.6m-12.8 0 3.6-3.6m5.6-5.6 3.6-3.6"/></svg>Soporte</button>
       <button class="nav-button" id="open-history" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>Historial</button>
+      <button class="nav-button" id="open-plugins" type="button" aria-haspopup="dialog" aria-controls="plugins"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4m-9 4v10"/></svg>Plugins</button>
     </nav>
     <div class="sidebar-title"><h2>Tareas abiertas</h2><span id="task-count">0</span></div>
     <div id="tasks" class="task-list"></div>
@@ -36,6 +37,13 @@
       <label for="font">Lectura</label><select id="font"><option value="system">Sistema</option><option value="human">Humanista</option><option value="book">Libro</option></select>
       <label for="size">Tamaño</label><select id="size"><option>14</option><option>15</option><option selected>16</option><option>17</option><option>18</option><option>20</option></select>
     </div>
+  </dialog>
+  <dialog id="plugins" aria-labelledby="plugins-title">
+    <form method="dialog"><h2 id="plugins-title">Plugin Kit</h2><button aria-label="Cerrar plugins">×</button></form>
+    <p class="quiet">Catálogo local · Los cambios afectan a tu usuario en todos los proyectos. La sesión puede necesitar una recarga en OpenCode.</p>
+    <button type="button" class="secondary" id="reload-plugins">Volver a consultar</button>
+    <p id="plugins-status" role="status"></p>
+    <div id="plugins-results"></div>
   </dialog>
   <dialog id="resolution">
     <form id="case-note">
@@ -67,16 +75,20 @@
     </div></div>
     <div id="activity" role="status" hidden><span id="activity-text"></span><time id="elapsed"></time></div>
     <form id="composer" hidden>
+      <div id="suggestions" hidden aria-label="Sugerencias"></div>
+      <div id="selected-skills"></div>
       <div id="attachments"></div>
       <textarea id="prompt" rows="3" maxlength="12000" aria-describedby="keys" placeholder="Escribile al orquestador…"></textarea>
       <div class="compose-row">
         <input type="file" hidden multiple accept="image/png,image/jpeg,image/webp,image/gif" id="images">
         <button id="attach" type="button" aria-label="Adjuntar imágenes" title="Adjuntar imágenes · Hasta 20 MiB en total">+</button>
+        <button type="button" class="picker" id="commands" title="Comandos" aria-label="Comandos" aria-controls="suggestions">/</button>
+        <button type="button" class="picker" id="skills" title="Habilidades" aria-label="Habilidades" aria-controls="suggestions">@</button>
         <label id="compose-label" for="prompt">Orquestador</label>
         <select id="destination" aria-label="Enviar mensaje a" hidden><option value="direct">Directo</option><option value="relay">Vía orquestador</option></select>
         <select id="model" aria-label="Modelo de la sesión" hidden></select>
         <select id="effort" aria-label="Nivel de esfuerzo" title="Nivel de esfuerzo" hidden></select>
-        <small id="keys">Enter para enviar · ⌘ + Enter para poner en cola · Shift + Enter para otra línea</small>
+        <small id="keys">Enter · Enviar &nbsp; ⌘ Enter · En cola</small>
         <button id="send" class="primary" type="submit" aria-label="Enviar" title="Enviar (Enter) · Poner en cola (⌘ + Enter)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
         <button id="queue" type="submit" hidden>Poner en cola</button>
       </div>

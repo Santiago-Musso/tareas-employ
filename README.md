@@ -27,6 +27,8 @@ Set these variables in the shell before starting the server. Use absolute paths,
 | `TASK_WORKSPACES_DIR` | `workspaces` under the app state directory. A task in `slot-1` uses the `slot-1` subdirectory. |
 | `ORCHESTRATOR_DIR` | `orchestrator` under the task workspaces directory. Must match the working directory of your OpenCode orchestrator session. |
 | `OPENCODE_ENABLED` | Off. Set to `1` to discover and connect to your running OpenCode V2 service. The SDK discovers the service using its local registration under `XDG_STATE_HOME` or the home directory. Keep service credentials out of the checkout. |
+| `PLUGIN_KIT_BIN` | Unset. Absolute path to a trusted, versioned Plugin Kit executable, not a shell or version manager shim. Enables local inventory independently of OpenCode. |
+| `PLUGIN_KIT_WRITES` | Off. Set to `1` only to enable global changes with Plugin Kit 1.23.0 and the active local OpenCode server plugin. |
 | `TASK_COMMAND` | Unset. Path to an executable supplied by your adapter. Enables closing eligible linked tasks. |
 | `CASE_ARCHIVE_SCRIPT` | Unset. Path to an optional Python 3 script supplied by your adapter. Enables listing and saving support resolutions. |
 | `USAGE_PROVIDER` | Unset. Set to an OpenCode provider ID to show its local session costs in **Usage**. |
@@ -35,6 +37,22 @@ Set these variables in the shell before starting the server. Use absolute paths,
 | `DOCKER_SOCKET`, `DOCKER_POSTGRES_PORT` | Unset. Set a local Docker socket to enable container metrics. Optionally set a distinct host port mapped to container port `5432` to count its PostgreSQL connections. |
 
 Host memory sampling uses macOS tools. Missing optional metrics are shown as unavailable.
+
+## Commands and skills
+
+Open a conversation and type `/` or `@`, or use the two buttons beside the attachment control. Filter by typing, then click or use the arrow keys and Enter. Escape closes suggestions. Choose a skill to attach it to the next message. The chip above the composer shows what will be sent. In relay mode the recipient is the orchestrator. Changing recipients clears the skill selection.
+
+The menu reads the recipient's OpenCode V2 command and skill catalogs. `/compact` queues compaction, `/models` focuses model selection and `/diff` opens the code panel in a direct conversation. `/skills`, `/help` and `/plugin-kit` are local shortcuts. Commands marked as native require Desktop or the TUI: the registry cannot identify their executor and [templates can run shell blocks outside tool permissions](https://opencode.ai/docs/commands/#shell). Unsupported slash input stays in the draft. The app refreshes discovery on reconnect and does not replay submissions.
+
+## Optional Plugin Kit integration
+
+**Plugins** reads the cached inventory, even if OpenCode is unavailable. **Volver a consultar** does not fetch updates or reload OpenCode. This is a separate CLI integration, not OpenCode's package updater. Use a verified binary that supports JSON `self version`, `plugin list` and `marketplace list`. Check the output contract and side effects before changing versions.
+
+To make changes, enable both OpenCode and Plugin Kit writes, and open a direct session with the active `plugin-kit.ts` server plugin in the OpenCode configuration's `plugins` folder. The UI asks for confirmation for one named plugin or marketplace. Changes apply to the current OS user across projects. Install uses the cached version at execution time. Marketplace update fetches new content and moves **all** installed plugins from that marketplace; partial updates are possible. There is no single-plugin update or commit lock. Avoid running another plugin manager at the same time.
+
+The server checks the session, catalog and OpenCode permissions before calling the CLI with fixed arguments. If OpenCode asks, a separate one-time approval is required. Closing an approval leaves the request pending because rejecting it rejects all pending permissions in that session. Resolve the request in the session before retrying. No shell or raw CLI output is exposed. The executable runs as the server user with a limited environment. Only marketplace updates inherit the SSH agent socket; if interactive authentication is needed, use the terminal. After an interrupted operation, check the inventory before trying again. Reload from OpenCode if needed to activate changes.
+
+Run `npm test` for the mock-backed command and permission tests. The app serves JavaScript directly; there is no compilation step.
 
 ## Choose a model
 

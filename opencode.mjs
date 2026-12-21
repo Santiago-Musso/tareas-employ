@@ -1,8 +1,10 @@
 import { OpenCode } from '@opencode/client';
 import { Service } from '@opencode/client/service';
+import { permissionSource } from './commands.mjs';
 
 export const sessionIdPattern = /^ses_[A-Za-z0-9_-]{1,100}$/;
 export const eventTypes = [
+  'command.updated', 'skill.updated', 'session.compaction.ended', 'session.compaction.failed',
   'session.created', 'session.archived', 'session.deleted', 'session.model.selected', 'session.tool.success', 'session.usage.updated',
   'session.inbox.enqueued', 'session.inbox.delivered', 'session.inbox.cancelled', 'session.execution.started', 'session.idle',
   'session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted',
@@ -74,7 +76,9 @@ export async function pending(client, sessionID) {
     client.session.form.list({ sessionID }),
   ]);
   return {
-    permissions: permissions.map(({ id, action, resources, message }) => ({ id, action, resources, message })),
+    permissions: permissions.map(({ id, action, resources, message, metadata }) => metadata?.source === permissionSource
+      ? {id,action,resources:[],composer:true,message:action === 'skill' ? 'Habilidades: confirmá con el mismo borrador o rechazá la solicitud.' : 'Plugin Kit: confirmá desde Plugins. Si cerraste el panel, rechazá la solicitud antes de volver a empezar.'}
+      : { id, action, resources, message }),
     forms: forms.map(({ id, title, fields }) => ({ id, title, fields })),
   };
 }
