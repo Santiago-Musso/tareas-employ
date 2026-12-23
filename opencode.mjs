@@ -1,3 +1,4 @@
+import { relative } from 'node:path';
 import { OpenCode } from '@opencode/client';
 import { Service } from '@opencode/client/service';
 import { permissionSource } from './commands.mjs';
@@ -31,7 +32,23 @@ export async function* pages(list, filters) {
 
 const dispatchMarker = /^\[(T-\d+) task dispatch\]/;
 
-export async function hasDispatch(client, session, task, simultaneous, directory) {
+const dispatchWindow = 31_000;
+
+export async function dispatchMatches(client, task, workspaceRoot, simultaneous) {
+  const matches = new Map();
+  // A move can change both the directory and the title before the first lookup.
+  for await (const session of pages(client.session.list, { parentID: 'null', limit: 40 })) {
+    if (session.parentID || session.time.updated < task.created * 1000 - dispatchWindow) continue;
+    const slot = relative(workspaceRoot, session.location.directory);
+    if (!/^slot-\d+$/.test(slot)) continue;
+    const requireBrief = simultaneous || slot !== task.slot;
+    if (await hasDispatch(client, session, task, { requireBrief })) matches.set(session.id, session);
+  }
+  return matches;
+}
+
+export async function hasDispatch(client, session, task, { requireBrief }) {
+  if (requireBrief && !task.prompt?.trim()) return false;
   const sessionID = session.id;
   const list = ({ cursor, ...firstPage }) => client.message.list({ sessionID, type: 'user', cursor, ...firstPage });
   let found = false;
@@ -39,13 +56,12 @@ export async function hasDispatch(client, session, task, simultaneous, directory
     const dispatch = message.text?.match(dispatchMarker);
     if (!dispatch) continue;
     const [marker, taskID] = dispatch;
-    if (simultaneous.length > 1) {
-      // Two concurrent dispatches may use the same next_id before the registry is locked.
-      if (session.location.directory !== directory || !simultaneous.some(other => other.id === taskID)) return false;
-      if (Math.abs(message.time.created - task.created * 1000) > 31_000) return false;
-      const brief = message.text.slice(marker.length);
-      if (!task.prompt || brief.trim() !== task.prompt.trim()) return false;
-    } else if (taskID !== task.id) return false;
+    if (found || taskID !== task.id || message.metadata?.employDirect) return false;
+    if (task.prompt && message.text !== `${marker}\n${task.prompt}`) return false;
+    if (requireBrief) {
+      const delta = message.time?.created - task.created * 1000;
+      if (!Number.isFinite(delta) || Math.abs(delta) > dispatchWindow) return false;
+    }
     found = true;
   }
   return found;

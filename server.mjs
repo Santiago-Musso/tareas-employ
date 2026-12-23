@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { streamResources } from './resources.mjs';
 import { catalog, compactSession, promptSkills, RequestError } from './commands.mjs';
 import { pluginKit } from './plugin-kit.mjs';
-import { connect, eventTypes, hasDispatch, pages, pending, sessionIdPattern, visibleMessages, imageTypes } from './opencode.mjs';
+import { connect, dispatchMatches, eventTypes, hasDispatch, pages, pending, sessionIdPattern, visibleMessages, imageTypes } from './opencode.mjs';
 
 const port = Number(process.env.PORT ?? 4177);
 const host = `127.0.0.1:${port}`;
@@ -86,13 +86,19 @@ async function setWaiting(id,reason) {
   return {ok:true};
 }
 
-function saveLink(taskID, sessionID) {
+function saveLink(taskID, sessionID, discovery) {
   const write = writes.then(async () => {
     const links = await jsonFile(linksFile, {});
+    if ((await tasks()).filter(task => task.id === taskID).length !== 1) {
+      throw new RequestError(409, 'No hay una tarea única con ese ID.');
+    }
     if (Object.entries(links).some(([id, session]) => session === sessionID && id !== taskID)) {
       throw new RequestError(409, 'La sesión ya está vinculada a otra tarea.');
     }
     if (links[taskID] === sessionID) return;
+    if (discovery && links[taskID] !== discovery.previous) {
+      throw new RequestError(409, 'El vínculo cambió. Volvé a abrir la tarea.');
+    }
     links[taskID] = sessionID;
     await mkdir(appState, { recursive: true, mode: 0o700 });
     const temporary = join(appState, `links-${randomUUID()}.tmp`);
@@ -116,32 +122,20 @@ async function taskSession(client, task, force = false) {
   if (!force && cached && Date.now() < cached.expires) return cached.result;
 
   if (searching.has(task.id)) return searching.get(task.id);
-  const search = discoverTaskSession(client, task).finally(() => searching.delete(task.id));
+  const search = discoverTaskSession(client, task, saved).finally(() => searching.delete(task.id));
   searching.set(task.id, search);
   return search;
 }
 
-function taskDirectory(task) {
-  return join(workspaceRoot, task.slot);
+async function hasSimultaneousTask(task) {
+  return (await tasks()).some(other => other.id !== task.id && other.created === task.created);
 }
 
-async function discoverTaskSession(client, task) {
-  const directory = taskDirectory(task);
-  const simultaneous = (await tasks()).filter(other => other.created === task.created);
-  const options = { parentID: 'null', limit: 40 };
-  const matches = new Map();
-  const examined = new Set();
-  for (const filter of [{ directory }, { search: `[${task.slot}]` }]) {
-    for await (const session of pages(client.session.list, { ...options, ...filter })) {
-      if (examined.has(session.id)) continue;
-      examined.add(session.id);
-      if (session.time.updated < task.created * 1000) continue;
-      if (await hasDispatch(client, session, task, simultaneous, directory)) matches.set(session.id, session);
-    }
-  }
+async function discoverTaskSession(client, task, previous) {
+  const matches = await dispatchMatches(client, task, workspaceRoot, await hasSimultaneousTask(task));
   if (matches.size === 1) {
     const [session] = matches.values();
-    await saveLink(task.id, session.id);
+    await saveLink(task.id, session.id, { previous });
     return { session };
   }
   const result = { candidates: [...matches.values()].map(({ id, title }) => ({ id, title })) };
@@ -590,8 +584,8 @@ async function api(request, url) {
   if (!isRead && action === 'link') {
     if (!sessionIdPattern.test(body.sessionID)) throw new RequestError(400, 'Ingresá un ID de sesión válido.');
     const candidate = await client.session.get({ sessionID: body.sessionID });
-    const simultaneous = (await tasks()).filter(other => other.created === task.created);
-    if (candidate.parentID || !(await hasDispatch(client, candidate, task, simultaneous, taskDirectory(task)))) {
+    const requireBrief = await hasSimultaneousTask(task);
+    if (candidate.parentID || !(await hasDispatch(client, candidate, task, { requireBrief }))) {
       throw new RequestError(409, `La sesión no tiene un despacho exclusivo para ${id}.`);
     }
     await saveLink(id, candidate.id);
